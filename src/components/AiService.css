@@ -1641,6 +1641,91 @@
   border: 1px solid rgba(74, 222, 128, 0.35);
 }
 
+/* ── 에이전틱 RAG 예산 소진 버블, 배지 및 인라인 안내 배너 (SPEC-116) ── */
+.message-bubble.has-budget-exhausted {
+  border: 1px solid rgba(245, 158, 11, 0.4);
+}
+
+.budget-exhausted-badge {
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-start;
+  padding: 0.2rem 0.55rem;
+  margin-bottom: 0.5rem;
+  font-size: 11px;
+  font-weight: 600;
+  color: #f59e0b;
+  background: rgba(245, 158, 11, 0.15);
+  border: 1px solid rgba(245, 158, 11, 0.35);
+  border-radius: 9999px;
+  line-height: 1.2;
+}
+
+.budget-exhausted-warning {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem;
+  margin-bottom: 0.6rem;
+  padding: 0.5rem 0.75rem;
+  background: rgba(245, 158, 11, 0.08);
+  border: 1px solid rgba(245, 158, 11, 0.3);
+  border-radius: 6px;
+  font-size: 0.8rem;
+  font-weight: 500;
+  color: #fbbf24;
+}
+
+.budget-exhausted-warning-content {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  flex: 1;
+}
+
+.budget-exhausted-warning-icon {
+  font-size: 0.95rem;
+  flex-shrink: 0;
+  color: #f59e0b;
+}
+
+.budget-exhausted-warning-text {
+  line-height: 1.35;
+}
+
+.budget-exhausted-warning-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  flex-shrink: 0;
+}
+
+.budget-exhausted-warning .btn-refine-budget-question {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  padding: 0.3rem 0.65rem;
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: #ffffff;
+  background: rgba(245, 158, 11, 0.85);
+  border: 1px solid rgba(245, 158, 11, 0.9);
+  border-radius: 4px;
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease;
+  white-space: nowrap;
+}
+
+.budget-exhausted-warning .btn-refine-budget-question:hover:not(:disabled) {
+  background: #d97706;
+  border-color: #b45309;
+}
+
+.budget-exhausted-warning .btn-refine-budget-question:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
 .grounded-verified-badge {
   display: inline-flex;
   align-items: center;

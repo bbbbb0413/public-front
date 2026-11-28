@@ -18232,6 +18232,301 @@ describe('AiService Component', () => {
       expect(screen.getByText('정상 북마크')).toBeInTheDocument();
     });
   });
+
+  describe('SPEC-116: 에이전틱 RAG 예산 소진 시 비평 생략 안내 및 검증 완료 배지 오표시 방지와 상태 영속화', () => {
+    const mockAuth116 = {
+      token: 'jwt-token-spec-116',
+      user: { uuid: 'user-spec-116', role: 'user', email: 'spec116@example.com' },
+      isAuthenticated: true,
+      login: vi.fn(),
+      register: vi.fn(),
+      logout: vi.fn(),
+    };
+
+    it('AC 1: 에이전틱 RAG 질의 완료 시 isBudgetExhausted: true이면 신뢰도 0.85/출처가 있어도 grounded-verified-badge가 표시되지 않고 budget-exhausted-badge와 budget-exhausted-warning 배너가 렌더링된다', async () => {
+      vi.mocked(aiApi.getDocuments).mockResolvedValueOnce([]);
+
+      let capturedOnMessage: ((text: string) => void) | undefined;
+      let capturedOnDone: ((meta?: aiApi.AskDoneMeta) => void) | undefined;
+      let capturedOnSources: ((sources: aiApi.SourceRef[]) => void) | undefined;
+
+      vi.mocked(aiApi.askQuestionStream).mockImplementation(
+        (
+          _question,
+          onMessage,
+          onDone,
+          _onError,
+          _userId,
+          _chatLog,
+          onSources,
+        ) => {
+          capturedOnMessage = onMessage;
+          capturedOnDone = onDone;
+          capturedOnSources = onSources;
+          const promise = Promise.resolve() as aiApi.AskQuestionStreamHandle;
+          promise.cancel = vi.fn().mockResolvedValue(undefined);
+          return promise;
+        },
+      );
+
+      await act(async () => {
+        render(
+          <AuthContext.Provider value={mockAuth116}>
+            <AiService />
+          </AuthContext.Provider>,
+        );
+      });
+
+      const chatOpenBtn = screen.getByRole('button', { name: /채팅 열기/i });
+      await act(async () => {
+        fireEvent.click(chatOpenBtn);
+      });
+
+      const input = screen.getByPlaceholderText(/질문을 입력하세요/i);
+      fireEvent.change(input, { target: { value: '복잡한 정책 질문' } });
+
+      const form = input.closest('form');
+      await act(async () => {
+        fireEvent.submit(form!);
+      });
+
+      // 스트리밍 토큰 및 출처 전달
+      act(() => {
+        capturedOnSources?.([
+          {
+            documentId: 'doc-1',
+            fileName: 'policy.txt',
+            chunkIndex: 0,
+            score: 0.95,
+          },
+        ]);
+        capturedOnMessage?.('예산이 소진되어 도출된 중간 답변 내용입니다.');
+      });
+
+      // 예산 소진 메타데이터와 함께 완료 이벤트 수신 (confidence가 0.85라도 예산 소진 플래그 있음)
+      act(() => {
+        capturedOnDone?.({
+          confidence: 0.85,
+          missing: [],
+          iterations: 2,
+          isBudgetExhausted: true,
+        });
+      });
+
+      // 1. grounded-verified-badge 배지는 절대 렌더링되지 않음
+      expect(screen.queryByTestId('grounded-verified-badge')).not.toBeInTheDocument();
+
+      // 2. budget-exhausted-badge 배지 렌더링 확인
+      const badge = screen.getByTestId('budget-exhausted-badge');
+      expect(badge).toBeInTheDocument();
+      expect(badge).toHaveTextContent('[답변 검증 미완료 (예산 소진)]');
+
+      // 3. budget-exhausted-warning 배너 렌더링 확인
+      const banner = screen.getByTestId('budget-exhausted-warning');
+      expect(banner).toBeInTheDocument();
+      expect(banner).toHaveTextContent(
+        '답변 검증 예산(시간/토큰)이 소진되어 근거 일치성 검증이 완료되지 못했습니다.',
+      );
+
+      // 4. 메시지 버블에 has-budget-exhausted 클래스 적용 확인
+      const bubble = badge.closest('.message-bubble');
+      expect(bubble).toHaveClass('has-budget-exhausted');
+    });
+
+    it('AC 2: budget-exhausted-warning 배너 내 [질문 구체화] 버튼 클릭 시 직전 사용자 질문이 입력창에 복원되고 포커스된다', async () => {
+      vi.mocked(aiApi.getDocuments).mockResolvedValueOnce([]);
+
+      let capturedOnMessage: ((text: string) => void) | undefined;
+      let capturedOnDone: ((meta?: aiApi.AskDoneMeta) => void) | undefined;
+
+      vi.mocked(aiApi.askQuestionStream).mockImplementation(
+        (_question, onMessage, onDone) => {
+          capturedOnMessage = onMessage;
+          capturedOnDone = onDone;
+          const promise = Promise.resolve() as aiApi.AskQuestionStreamHandle;
+          promise.cancel = vi.fn().mockResolvedValue(undefined);
+          return promise;
+        },
+      );
+
+      await act(async () => {
+        render(
+          <AuthContext.Provider value={mockAuth116}>
+            <AiService />
+          </AuthContext.Provider>,
+        );
+      });
+
+      const chatOpenBtn = screen.getByRole('button', { name: /채팅 열기/i });
+      await act(async () => {
+        fireEvent.click(chatOpenBtn);
+      });
+
+      const input = screen.getByPlaceholderText(/질문을 입력하세요/i);
+      fireEvent.change(input, { target: { value: '원래 사용자 질문 텍스트' } });
+
+      const form = input.closest('form');
+      await act(async () => {
+        fireEvent.submit(form!);
+      });
+
+      act(() => {
+        capturedOnMessage?.('예산 소진 답변');
+        capturedOnDone?.({
+          confidence: 0.0,
+          missing: [],
+          isBudgetExhausted: true,
+        });
+      });
+
+      const refineBtn = screen.getByTestId('btn-refine-budget-question');
+      expect(refineBtn).toBeInTheDocument();
+      expect(refineBtn).toHaveTextContent('질문 구체화');
+
+      // 질문 구체화 버튼 클릭
+      act(() => {
+        fireEvent.click(refineBtn);
+      });
+
+      // 입력창에 직전 사용자 질문 복원 확인
+      expect(input).toHaveValue('원래 사용자 질문 텍스트');
+      expect(document.activeElement).toBe(input);
+    });
+
+    it('AC 3: 세션 불러오기 시 turns에 isBudgetExhausted: true가 포함된 경우 budget-exhausted-badge와 budget-exhausted-warning 배너가 렌더링된다', async () => {
+      vi.mocked(aiApi.getDocuments).mockResolvedValueOnce([]);
+      vi.mocked(aiApi.getSessionFeedback).mockResolvedValueOnce([]);
+      const mockSessionDetail: aiApi.SessionDetailOut = {
+        sessionId: 'session-budget-exhausted',
+        title: '예산 소진 세션',
+        createdAt: '2026-11-28T00:00:00Z',
+        updatedAt: '2026-11-28T00:05:00Z',
+        turns: [
+          {
+            role: 'user',
+            content: '복잡한 세션 질문',
+            createdAt: '2026-11-28T00:00:00Z',
+          },
+          {
+            role: 'assistant',
+            content: '예산 소진으로 비평 생략된 저장 답변',
+            createdAt: '2026-11-28T00:01:00Z',
+            confidence: 0.0,
+            missing: [],
+            isBudgetExhausted: true,
+            sources: [
+              {
+                documentId: 'doc-1',
+                fileName: 'source.txt',
+                chunkIndex: 0,
+                score: 0.88,
+              },
+            ],
+          },
+        ],
+      };
+
+      vi.mocked(aiApi.getSessionDetail).mockResolvedValueOnce(mockSessionDetail);
+      vi.mocked(aiApi.getSessions).mockResolvedValueOnce([
+        {
+          sessionId: 'session-budget-exhausted',
+          title: '예산 소진 세션',
+          snippet: '복잡한 세션 질문',
+          updatedAt: '2026-11-28T00:05:00Z',
+        },
+      ]);
+
+      await act(async () => {
+        render(
+          <AuthContext.Provider value={mockAuth116}>
+            <AiService />
+          </AuthContext.Provider>,
+        );
+      });
+
+      // 사이드바 열기 및 세션 클릭
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: /채팅 열기/i }));
+      });
+
+      const sessionItem = screen.getByText('예산 소진 세션');
+      await act(async () => {
+        fireEvent.click(sessionItem);
+      });
+
+      // 검증 완료 배지는 없고, 예산 소진 배지와 안내 배너가 렌더링됨
+      expect(screen.queryByTestId('grounded-verified-badge')).not.toBeInTheDocument();
+      expect(screen.getByTestId('budget-exhausted-badge')).toBeInTheDocument();
+      expect(screen.getByTestId('budget-exhausted-warning')).toBeInTheDocument();
+    });
+
+    it('AC 5 (경계 케이스): isBudgetExhausted 필드가 없는 레거시 세션 데이터 조회 시 에러 없이 기본값 false로 처리되어 경고 배너가 나타나지 않는다', async () => {
+      vi.mocked(aiApi.getDocuments).mockResolvedValueOnce([]);
+      vi.mocked(aiApi.getSessionFeedback).mockResolvedValueOnce([]);
+      const mockLegacySessionDetail: aiApi.SessionDetailOut = {
+        sessionId: 'session-legacy',
+        title: '레거시 세션',
+        createdAt: '2026-11-20T00:00:00Z',
+        updatedAt: '2026-11-20T00:05:00Z',
+        turns: [
+          {
+            role: 'user',
+            content: '레거시 질문',
+            createdAt: '2026-11-20T00:00:00Z',
+          },
+          {
+            role: 'assistant',
+            content: '정상 검증된 레거시 답변',
+            createdAt: '2026-11-20T00:01:00Z',
+            confidence: 0.9,
+            missing: [],
+            // isBudgetExhausted 필드 누락
+            sources: [
+              {
+                documentId: 'doc-legacy',
+                fileName: 'manual.txt',
+                chunkIndex: 0,
+                score: 0.92,
+              },
+            ],
+          },
+        ],
+      };
+
+      vi.mocked(aiApi.getSessionDetail).mockResolvedValueOnce(mockLegacySessionDetail);
+      vi.mocked(aiApi.getSessions).mockResolvedValueOnce([
+        {
+          sessionId: 'session-legacy',
+          title: '레거시 세션',
+          snippet: '레거시 질문',
+          updatedAt: '2026-11-20T00:05:00Z',
+        },
+      ]);
+
+      await act(async () => {
+        render(
+          <AuthContext.Provider value={mockAuth116}>
+            <AiService />
+          </AuthContext.Provider>,
+        );
+      });
+
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: /채팅 열기/i }));
+      });
+
+      const sessionItem = screen.getByText('레거시 세션');
+      await act(async () => {
+        fireEvent.click(sessionItem);
+      });
+
+      // 예산 소진 관련 배지/배너는 나타나지 않음
+      expect(screen.queryByTestId('budget-exhausted-badge')).not.toBeInTheDocument();
+      expect(screen.queryByTestId('budget-exhausted-warning')).not.toBeInTheDocument();
+      // 정상 검증 배지는 렌더링됨
+      expect(screen.getByTestId('grounded-verified-badge')).toBeInTheDocument();
+    });
+  });
 });
 
 

@@ -64,6 +64,7 @@ interface ChatMessage {
   errorMessage?: string;
   isCancelled?: boolean;
   refinedQueries?: string[];
+  isBudgetExhausted?: boolean;
 }
 
 const getSessionTurnIndex = (chatLog: ChatMessage[], index: number): number => {
@@ -645,6 +646,7 @@ export const AiService = () => {
         isCancelled: t.isCancelled ?? false,
         isError: t.isError ?? false,
         refinedQueries: t.refinedQueries,
+        isBudgetExhausted: t.isBudgetExhausted,
       }));
       setChatLog(loaded);
       await loadFeedback(detail.sessionId);
@@ -1162,6 +1164,7 @@ export const AiService = () => {
             iterations,
             sources: receivedSources,
             refinedQueries: finalMeta?.refinedQueries,
+            isBudgetExhausted: finalMeta?.isBudgetExhausted,
           },
         ]);
         setStreamingAnswer('');
@@ -1876,6 +1879,7 @@ export const AiService = () => {
                     !hasMissing &&
                     !msg.isCancelled &&
                     !msg.isError &&
+                    !msg.isBudgetExhausted &&
                     !hasNegativeFeedback &&
                     msg.confidence !== undefined &&
                     msg.confidence >= 0.8;
@@ -1890,7 +1894,7 @@ export const AiService = () => {
                       data-turn-index={turnIndex}
                     >
                       <div
-                        className={`message-bubble${hasMissing ? ' has-missing' : ''}${isLowConfidence ? ' has-low-confidence' : ''}${isUngrounded ? ' has-ungrounded' : ''}${isGroundedVerified ? ' is-grounded-verified' : ''}${hasNegativeFeedback ? ' has-negative-feedback' : ''}${turnIndex === highlightedTurnIndex ? ' highlighted-turn' : ''}`}
+                        className={`message-bubble${hasMissing ? ' has-missing' : ''}${isLowConfidence ? ' has-low-confidence' : ''}${isUngrounded ? ' has-ungrounded' : ''}${msg.isBudgetExhausted ? ' has-budget-exhausted' : ''}${isGroundedVerified ? ' is-grounded-verified' : ''}${hasNegativeFeedback ? ' has-negative-feedback' : ''}${turnIndex === highlightedTurnIndex ? ' highlighted-turn' : ''}`}
                         data-turn-index={turnIndex}
                       >
                         {hasMissing && (
@@ -1901,6 +1905,11 @@ export const AiService = () => {
                         {isLowConfidence && (
                           <div className="low-confidence-badge" data-testid="low-confidence-badge">
                             [답변 신뢰도 낮음]
+                          </div>
+                        )}
+                        {msg.isBudgetExhausted && (
+                          <div className="budget-exhausted-badge" data-testid="budget-exhausted-badge">
+                            [답변 검증 미완료 (예산 소진)]
                           </div>
                         )}
                         {isGroundedVerified && (
@@ -2022,6 +2031,36 @@ export const AiService = () => {
                           </div>
                         ) : (
                           <>
+                          {msg.isBudgetExhausted && (
+                            <div className="budget-exhausted-warning" data-testid="budget-exhausted-warning">
+                              <div className="budget-exhausted-warning-content">
+                                <span className="budget-exhausted-warning-icon" aria-hidden="true">
+                                  ⚠
+                                </span>
+                                <span className="budget-exhausted-warning-text">
+                                  답변 검증 예산(시간/토큰)이 소진되어 근거 일치성 검증이 완료되지 못했습니다.
+                                </span>
+                              </div>
+                              <div className="budget-exhausted-warning-actions">
+                                <button
+                                  type="button"
+                                  className="btn-refine-budget-question"
+                                  data-testid="btn-refine-budget-question"
+                                  onClick={() => {
+                                    const relatedQuestion =
+                                      chatLog
+                                        .slice(0, idx)
+                                        .reverse()
+                                        .find((m) => m.sender === 'user')?.text || '';
+                                    handleRefineQuestion(relatedQuestion);
+                                  }}
+                                  disabled={isStreaming}
+                                >
+                                  질문 구체화
+                                </button>
+                              </div>
+                            </div>
+                          )}
                           {hasNegativeFeedback && (
                             <div className="negative-feedback-warning" data-testid="negative-feedback-warning">
                               <div className="negative-feedback-warning-content">

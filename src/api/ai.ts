@@ -313,6 +313,7 @@ export interface SessionTurn {
   isCancelled?: boolean;
   isError?: boolean;
   refinedQueries?: string[];
+  isBudgetExhausted?: boolean;
 }
 
 export interface SessionDetailOut {
@@ -468,6 +469,7 @@ export interface AskDoneMeta {
   missing?: string[];
   iterations?: number;
   refinedQueries?: string[];
+  isBudgetExhausted?: boolean;
 }
 
 const extractStreamErrorMessage = (data: unknown): string => {

@@ -743,6 +743,43 @@ describe('AI Service API (Gateway 경유)', () => {
     });
   });
 
+  it('askQuestionStream should pass isBudgetExhausted in onDone when done event contains isBudgetExhausted (SPEC-116)', async () => {
+    const onMessage = vi.fn();
+    const onDone = vi.fn();
+    const onError = vi.fn();
+
+    mockAxios.post.mockResolvedValueOnce({ data: { jobId: 'job-budget-exhausted' } });
+
+    const mockChunks = [
+      'id: 1\ndata: {"type":"token","data":"예산 소진된 미완성 답변"}\n\n',
+      'id: 2\ndata: {"type":"done","data":{"confidence":0.0,"missing":[],"isBudgetExhausted":true}}\n\n',
+    ];
+
+    const stream = new ReadableStream({
+      start(controller) {
+        mockChunks.forEach((chunk) => {
+          controller.enqueue(new TextEncoder().encode(chunk));
+        });
+        controller.close();
+      },
+    });
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue({ ok: true, body: stream, headers: new Headers() }),
+    );
+    vi.stubGlobal('localStorage', { getItem: vi.fn().mockReturnValue('jwt-token') });
+
+    await askQuestionStream('예산 초과 질문', onMessage, onDone, onError);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    expect(onDone).toHaveBeenCalledWith({
+      confidence: 0.0,
+      missing: [],
+      isBudgetExhausted: true,
+    });
+  });
+
   it('askQuestionStream should parse stringified JSON in done event data and pass to onDone', async () => {
     const onMessage = vi.fn();
     const onDone = vi.fn();
