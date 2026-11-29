@@ -1046,6 +1046,118 @@ describe('AI Service API (Gateway 경유)', () => {
     });
   });
 
+  it('askQuestionStream should pass rewrittenQuery in onDone and in onProgress (SPEC-117)', async () => {
+    const onMessage = vi.fn();
+    const onDone = vi.fn();
+    const onError = vi.fn();
+    const onProgress = vi.fn();
+
+    mockAxios.post.mockResolvedValueOnce({ data: { jobId: 'job-rewritten-query' } });
+
+    const mockChunks = [
+      'id: 1\ndata: {"type":"progress","data":{"iteration":1,"phase":"searching","nextQuery":"산업안전보건법 적용 대상","rewrittenQuery":"산업안전보건법 적용 대상"}}\n\n',
+      'id: 2\ndata: {"type":"token","data":"산업안전보건법 적용 대상에 관한 답변입니다."}\n\n',
+      'id: 3\ndata: {"type":"done","data":{"confidence":0.88,"iterations":1,"rewrittenQuery":"산업안전보건법 적용 대상"}}\n\n',
+    ];
+
+    const stream = new ReadableStream({
+      start(controller) {
+        mockChunks.forEach((chunk) => {
+          controller.enqueue(new TextEncoder().encode(chunk));
+        });
+        controller.close();
+      },
+    });
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue({ ok: true, body: stream, headers: new Headers() }),
+    );
+    vi.stubGlobal('localStorage', { getItem: vi.fn().mockReturnValue('jwt-token') });
+
+    await askQuestionStream(
+      '그 법률의 적용 대상은 누구인가요?',
+      onMessage,
+      onDone,
+      onError,
+      null,
+      undefined,
+      undefined,
+      null,
+      undefined,
+      onProgress,
+    );
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    expect(onProgress).toHaveBeenCalledWith({
+      iteration: 1,
+      phase: 'searching',
+      nextQuery: '산업안전보건법 적용 대상',
+      rewrittenQuery: '산업안전보건법 적용 대상',
+    });
+    expect(onMessage).toHaveBeenCalledWith('산업안전보건법 적용 대상에 관한 답변입니다.');
+    expect(onDone).toHaveBeenCalledWith({
+      confidence: 0.88,
+      iterations: 1,
+      rewrittenQuery: '산업안전보건법 적용 대상',
+    });
+  });
+
+  it('QA (SPEC-117): askQuestionStream should parse stringified JSON containing rewrittenQuery in done and progress events', async () => {
+    const onMessage = vi.fn();
+    const onDone = vi.fn();
+    const onError = vi.fn();
+    const onProgress = vi.fn();
+
+    mockAxios.post.mockResolvedValueOnce({ data: { jobId: 'job-rewritten-query-stringified' } });
+
+    // stringified JSON payload in event.data field
+    const mockChunks = [
+      'id: 1\ndata: {"type":"progress","data":"{\\"iteration\\":1,\\"phase\\":\\"searching\\",\\"nextQuery\\":\\"중대재해처벌법 판례\\",\\"rewrittenQuery\\":\\"중대재해처벌법 판례\\"}"}\n\n',
+      'id: 2\ndata: {"type":"done","data":"{\\"confidence\\":0.92,\\"rewrittenQuery\\":\\"중대재해처벌법 판례\\"}"}\n\n',
+    ];
+
+    const stream = new ReadableStream({
+      start(controller) {
+        mockChunks.forEach((chunk) => {
+          controller.enqueue(new TextEncoder().encode(chunk));
+        });
+        controller.close();
+      },
+    });
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue({ ok: true, body: stream, headers: new Headers() }),
+    );
+    vi.stubGlobal('localStorage', { getItem: vi.fn().mockReturnValue('jwt-token') });
+
+    await askQuestionStream(
+      '그 사건의 판례는 어떻게 되나요?',
+      onMessage,
+      onDone,
+      onError,
+      null,
+      undefined,
+      undefined,
+      null,
+      undefined,
+      onProgress,
+    );
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    expect(onProgress).toHaveBeenCalledWith({
+      iteration: 1,
+      phase: 'searching',
+      nextQuery: '중대재해처벌법 판례',
+      rewrittenQuery: '중대재해처벌법 판례',
+    });
+    expect(onDone).toHaveBeenCalledWith({
+      confidence: 0.92,
+      rewrittenQuery: '중대재해처벌법 판례',
+    });
+  });
+
   describe('askQuestionStream error detail extraction (SPEC-091)', () => {
     it('should extract message from JSON string in SSE error event', async () => {
       const onMessage = vi.fn();
