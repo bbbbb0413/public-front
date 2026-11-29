@@ -19042,6 +19042,210 @@ describe('AiService Component', () => {
       expect(nextQueryEl).toBeInTheDocument();
       expect(nextQueryEl).toHaveTextContent('[문맥 반영 검색: "산업안전보건법 적용 대상"]');
     });
+
+    it('QA (복수 턴 격리): 복수 턴 세션에서 특정 턴에만 재작성된 경우 해당 AI 메시지에만 배지가 표시되고 다른 턴에는 표시되지 않는다', async () => {
+      vi.mocked(aiApi.getDocuments).mockResolvedValueOnce([]);
+      const mockMultiTurnSession = {
+        sessionId: 'sess-multi-turn-rewritten',
+        title: '복수 턴 세션',
+        turns: [
+          {
+            role: 'user' as const,
+            content: '산업안전보건법 개요 알려줘',
+            createdAt: '2026-11-30T00:00:00Z',
+          },
+          {
+            role: 'assistant' as const,
+            content: '산업안전보건법은 근로자의 안전과 보건을 유지하는 법률입니다.',
+            createdAt: '2026-11-30T00:00:01Z',
+            confidence: 0.95,
+          },
+          {
+            role: 'user' as const,
+            content: '그 법률의 적용 대상은 누구인가요?',
+            createdAt: '2026-11-30T00:00:02Z',
+          },
+          {
+            role: 'assistant' as const,
+            content: '상시 근로자를 사용하는 모든 사업장입니다.',
+            createdAt: '2026-11-30T00:00:03Z',
+            confidence: 0.9,
+            rewrittenQuery: '산업안전보건법 적용 대상',
+          },
+          {
+            role: 'user' as const,
+            content: '감사합니다.',
+            createdAt: '2026-11-30T00:00:04Z',
+          },
+          {
+            role: 'assistant' as const,
+            content: '도움이 되어 기쁩니다. 추가 질문이 있으면 언제든 말씀해 주세요.',
+            createdAt: '2026-11-30T00:00:05Z',
+            confidence: 0.98,
+          },
+        ],
+        createdAt: '2026-11-30T00:00:00Z',
+        updatedAt: '2026-11-30T00:00:05Z',
+      };
+
+      vi.mocked(aiApi.getSessionDetail).mockResolvedValueOnce(mockMultiTurnSession);
+      vi.mocked(aiApi.getSessions).mockResolvedValueOnce([
+        {
+          sessionId: 'sess-multi-turn-rewritten',
+          title: '복수 턴 세션',
+          updatedAt: '2026-11-30T00:00:05Z',
+        },
+      ]);
+
+      await act(async () => {
+        render(
+          <AuthContext.Provider value={mockAuth117}>
+            <AiService />
+          </AuthContext.Provider>,
+        );
+      });
+
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: /채팅 열기/i }));
+      });
+
+      const sessionItem = await screen.findByText('복수 턴 세션');
+      await act(async () => {
+        fireEvent.click(sessionItem);
+      });
+
+      // 전체 화면에서 rewritten-query-badge는 정확히 1개만 존재해야 함
+      const badges = screen.getAllByTestId('rewritten-query-badge');
+      expect(badges).toHaveLength(1);
+      expect(badges[0]).toHaveTextContent('문맥 반영 검색: "산업안전보건법 적용 대상"');
+
+      // AI 메시지 버블들(총 3개) 조회
+      const aiBubbles = document.querySelectorAll('.chat-message.ai .message-bubble');
+      expect(aiBubbles).toHaveLength(3);
+
+      // 첫 번째와 세 번째 AI 버블에는 배지가 없고, 두 번째 AI 버블에만 배지가 포함되어야 함
+      expect(aiBubbles[0].querySelector('[data-testid="rewritten-query-badge"]')).toBeNull();
+      expect(aiBubbles[1].querySelector('[data-testid="rewritten-query-badge"]')).not.toBeNull();
+      expect(aiBubbles[1]).toContainElement(badges[0]);
+      expect(aiBubbles[2].querySelector('[data-testid="rewritten-query-badge"]')).toBeNull();
+    });
+
+    it('QA (정제 단계 실시간 표시): 실시간 스트리밍 중 2회차 refining 단계에서는 문맥 반영 검색이 아니라 보완 검색으로 표시된다', async () => {
+      vi.mocked(aiApi.getDocuments).mockResolvedValueOnce([]);
+
+      let capturedOnProgress: ((progress: aiApi.AgentProgress) => void) | undefined;
+
+      vi.mocked(aiApi.askQuestionStream).mockImplementation(
+        (_question, _onMessage, _onDone, _onError, _userId, _chatLog, _onSources, _sessionId, _onSessionId, onProgress) => {
+          capturedOnProgress = onProgress;
+          const promise = new Promise(() => {}) as aiApi.AskQuestionStreamHandle;
+          promise.cancel = vi.fn().mockResolvedValue(undefined);
+          return promise;
+        },
+      );
+
+      await act(async () => {
+        render(
+          <AuthContext.Provider value={mockAuth117}>
+            <AiService />
+          </AuthContext.Provider>,
+        );
+      });
+
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: /채팅 열기/i }));
+      });
+
+      const input = screen.getByPlaceholderText(/질문을 입력하세요/i);
+      const form = input.closest('form');
+
+      fireEvent.change(input, { target: { value: '심층 질문' } });
+      await act(async () => {
+        fireEvent.submit(form!);
+      });
+
+      act(() => {
+        capturedOnProgress?.({
+          iteration: 2,
+          phase: 'refining',
+          nextQuery: '산업안전보건법 시행령 제3조',
+        });
+      });
+
+      const nextQueryEl = screen.getByTestId('progress-next-query');
+      expect(nextQueryEl).toBeInTheDocument();
+      expect(nextQueryEl).toHaveTextContent('[보완 검색: "산업안전보건법 시행령 제3조"]');
+      expect(nextQueryEl).not.toHaveTextContent('문맥 반영 검색');
+    });
+
+    it('QA (동적 연속 질의): 첫 번째 질의 후 두 번째 후속 질의 스트리밍 완료 시 새 AI 답변에만 rewrittenQuery 배지가 표시된다', async () => {
+      vi.mocked(aiApi.getDocuments).mockResolvedValueOnce([]);
+
+      let capturedOnMessage: ((text: string) => void) | undefined;
+      let capturedOnDone: ((meta?: aiApi.AskDoneMeta) => void) | undefined;
+
+      vi.mocked(aiApi.askQuestionStream).mockImplementation(
+        (_question, onMessage, onDone) => {
+          capturedOnMessage = onMessage;
+          capturedOnDone = onDone;
+          const promise = Promise.resolve() as aiApi.AskQuestionStreamHandle;
+          promise.cancel = vi.fn().mockResolvedValue(undefined);
+          return promise;
+        },
+      );
+
+      await act(async () => {
+        render(
+          <AuthContext.Provider value={mockAuth117}>
+            <AiService />
+          </AuthContext.Provider>,
+        );
+      });
+
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: /채팅 열기/i }));
+      });
+
+      const input = screen.getByPlaceholderText(/질문을 입력하세요/i);
+      const form = input.closest('form');
+
+      // 1. 첫 단발성 질문 전송
+      fireEvent.change(input, { target: { value: '법률 제1조는 무엇인가요?' } });
+      await act(async () => {
+        fireEvent.submit(form!);
+      });
+
+      act(() => {
+        capturedOnMessage?.('제1조 목적 규정입니다.');
+        capturedOnDone?.({
+          confidence: 0.95,
+          missing: [],
+        });
+      });
+
+      // 첫 턴에는 배지가 없어야 함
+      expect(screen.queryByTestId('rewritten-query-badge')).not.toBeInTheDocument();
+
+      // 2. 두 번째 후속 질문 전송
+      fireEvent.change(input, { target: { value: '그 조항의 예외 규정은?' } });
+      await act(async () => {
+        fireEvent.submit(form!);
+      });
+
+      act(() => {
+        capturedOnMessage?.('제1조 단서의 예외 조항입니다.');
+        capturedOnDone?.({
+          confidence: 0.9,
+          missing: [],
+          rewrittenQuery: '법률 제1조 예외 규정',
+        });
+      });
+
+      // 배지가 1개 나타나고 해당 문맥 반영 검색어를 표시해야 함
+      const badges = screen.getAllByTestId('rewritten-query-badge');
+      expect(badges).toHaveLength(1);
+      expect(badges[0]).toHaveTextContent('문맥 반영 검색: "법률 제1조 예외 규정"');
+    });
   });
 });
 
