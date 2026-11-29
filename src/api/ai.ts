@@ -276,6 +276,7 @@ export interface AgentProgress {
   confidence?: number;
   missing?: string[];
   nextQuery?: string;
+  rewrittenQuery?: string;
 }
 
 export interface SessionOut {
@@ -314,6 +315,7 @@ export interface SessionTurn {
   isError?: boolean;
   refinedQueries?: string[];
   isBudgetExhausted?: boolean;
+  rewrittenQuery?: string;
 }
 
 export interface SessionDetailOut {
@@ -470,6 +472,7 @@ export interface AskDoneMeta {
   iterations?: number;
   refinedQueries?: string[];
   isBudgetExhausted?: boolean;
+  rewrittenQuery?: string;
 }
 
 const extractStreamErrorMessage = (data: unknown): string => {

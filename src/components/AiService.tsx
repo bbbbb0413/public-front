@@ -65,6 +65,7 @@ interface ChatMessage {
   isCancelled?: boolean;
   refinedQueries?: string[];
   isBudgetExhausted?: boolean;
+  rewrittenQuery?: string;
 }
 
 const getSessionTurnIndex = (chatLog: ChatMessage[], index: number): number => {
@@ -647,6 +648,7 @@ export const AiService = () => {
         isError: t.isError ?? false,
         refinedQueries: t.refinedQueries,
         isBudgetExhausted: t.isBudgetExhausted,
+        rewrittenQuery: t.rewrittenQuery,
       }));
       setChatLog(loaded);
       await loadFeedback(detail.sessionId);
@@ -1165,6 +1167,7 @@ export const AiService = () => {
             sources: receivedSources,
             refinedQueries: finalMeta?.refinedQueries,
             isBudgetExhausted: finalMeta?.isBudgetExhausted,
+            rewrittenQuery: finalMeta?.rewrittenQuery,
           },
         ]);
         setStreamingAnswer('');
@@ -1886,6 +1889,10 @@ export const AiService = () => {
                   const feedbackReasons = currentFeedback?.comment
                     ? parseReasonsFromComment(currentFeedback.comment)
                     : [];
+                  const previousUserQuestion = chatLog
+                    .slice(0, idx)
+                    .reverse()
+                    .find((m) => m.sender === 'user')?.text;
 
                   return (
                     <div
@@ -1897,6 +1904,11 @@ export const AiService = () => {
                         className={`message-bubble${hasMissing ? ' has-missing' : ''}${isLowConfidence ? ' has-low-confidence' : ''}${isUngrounded ? ' has-ungrounded' : ''}${msg.isBudgetExhausted ? ' has-budget-exhausted' : ''}${isGroundedVerified ? ' is-grounded-verified' : ''}${hasNegativeFeedback ? ' has-negative-feedback' : ''}${turnIndex === highlightedTurnIndex ? ' highlighted-turn' : ''}`}
                         data-turn-index={turnIndex}
                       >
+                        {msg.sender === 'ai' && msg.rewrittenQuery && msg.rewrittenQuery !== previousUserQuestion && (
+                          <div className="rewritten-query-badge" data-testid="rewritten-query-badge">
+                            문맥 반영 검색: &quot;{msg.rewrittenQuery}&quot;
+                          </div>
+                        )}
                         {hasMissing && (
                           <div className="missing-warning-badge" data-testid="missing-warning-badge">
                             추가 확인 필요
@@ -2405,11 +2417,17 @@ export const AiService = () => {
                           <span className="progress-phase">
                             {PHASE_LABELS[currentProgress.phase] || currentProgress.phase}
                           </span>
-                          {currentProgress.nextQuery && (
-                            <span className="progress-next-query" data-testid="progress-next-query">
-                              [보완 검색: "{currentProgress.nextQuery}"]
-                            </span>
-                          )}
+                          {(currentProgress.rewrittenQuery || currentProgress.nextQuery) && (() => {
+                            const queryText = currentProgress.rewrittenQuery || currentProgress.nextQuery;
+                            const isContextRewritten =
+                              Boolean(currentProgress.rewrittenQuery) ||
+                              (currentProgress.iteration === 1 && currentProgress.phase === 'searching');
+                            return (
+                              <span className="progress-next-query" data-testid="progress-next-query">
+                                [{isContextRewritten ? '문맥 반영 검색' : '보완 검색'}: "{queryText}"]
+                              </span>
+                            );
+                          })()}
                         </div>
                       )}
                       {streamingAnswer ? (
