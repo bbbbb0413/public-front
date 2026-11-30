@@ -25,6 +25,7 @@ import {
   getSessionDetail,
   deleteSessionById,
   toggleSessionBookmark,
+  renameSession,
   getBookmarks,
   getSessionBookmarks,
   createBookmark,
@@ -173,6 +174,21 @@ describe('AI Service API (Gateway 경유)', () => {
     const result = await toggleSessionBookmark('s1', true);
     expect(mockAxios.patch).toHaveBeenCalledWith('/ai/rag/sessions/s1/bookmark', { bookmarked: true });
     expect(result).toEqual({ sessionId: 's1', bookmarked: true });
+  });
+
+  it('renameSession should call PATCH /ai/rag/sessions/:sessionId/title with title body and return SessionOut', async () => {
+    const updatedSession = {
+      sessionId: 's1',
+      title: '새로운 세션 제목',
+      snippet: '미리보기',
+      isBookmarked: false,
+      updatedAt: '2026-12-01T00:00:00.000Z',
+    };
+    mockAxios.patch = vi.fn().mockResolvedValueOnce({ data: updatedSession });
+
+    const result = await renameSession('s1', '새로운 세션 제목');
+    expect(mockAxios.patch).toHaveBeenCalledWith('/ai/rag/sessions/s1/title', { title: '새로운 세션 제목' });
+    expect(result).toEqual(updatedSession);
   });
 
   it('getBookmarks should call GET /ai/rag/bookmarks with query params', async () => {

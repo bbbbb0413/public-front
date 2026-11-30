@@ -21,6 +21,7 @@ vi.mock('../api/ai', () => {
     getSessionFeedback: vi.fn().mockResolvedValue([]),
     deleteAnswerFeedback: vi.fn(),
     toggleSessionBookmark: vi.fn(),
+    renameSession: vi.fn(),
     getBookmarks: vi.fn().mockResolvedValue([]),
     getSessionBookmarks: vi.fn().mockResolvedValue([]),
     createBookmark: vi.fn(),
@@ -19245,6 +19246,305 @@ describe('AiService Component', () => {
       const badges = screen.getAllByTestId('rewritten-query-badge');
       expect(badges).toHaveLength(1);
       expect(badges[0]).toHaveTextContent('문맥 반영 검색: "법률 제1조 예외 규정"');
+    });
+  });
+
+  describe('SPEC-118 대화 세션명 수정 (rename) 및 동기화', () => {
+    const mockAuthContextValue = {
+      user: { uuid: 'test-user-id', nickName: 'Tester' },
+      token: 'jwt-token',
+      isAuthenticated: true,
+      login: vi.fn(),
+      register: vi.fn(),
+      logout: vi.fn(),
+    };
+
+    it('Given 사용자가 세션 목록을 보고 있을 때 When 수정 버튼을 누르고 새 제목을 입력 후 제출하면 Then renameSession이 호출되고 목록 제목이 갱신된다', async () => {
+      vi.mocked(aiApi.getDocuments).mockResolvedValue([]);
+      vi.mocked(aiApi.getSessions).mockResolvedValue([
+        {
+          sessionId: 's-1',
+          title: '입사 안내 문의',
+          snippet: '스니펫',
+          isBookmarked: false,
+          updatedAt: '2026-11-01T00:00:00Z',
+        },
+      ]);
+      vi.mocked(aiApi.renameSession).mockResolvedValue({
+        sessionId: 's-1',
+        title: '2026 복리후생 규정',
+        snippet: '스니펫',
+        isBookmarked: false,
+        updatedAt: '2026-12-01T00:00:00Z',
+      });
+
+      await act(async () => {
+        render(
+          <AuthContext.Provider value={mockAuthContextValue}>
+            <AiService />
+          </AuthContext.Provider>,
+        );
+      });
+
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: /채팅 열기/i }));
+      });
+
+      expect(screen.getByText('입사 안내 문의')).toBeInTheDocument();
+
+      // 수정 버튼 클릭
+      const renameBtn = screen.getByRole('button', { name: /입사 안내 문의 제목 수정/i });
+      expect(renameBtn).toBeInTheDocument();
+      await act(async () => {
+        fireEvent.click(renameBtn);
+      });
+
+      // 인라인 입력창 확인
+      const input = screen.getByRole('textbox', { name: /세션 제목 수정/i }) || document.querySelector('.session-rename-input');
+      expect(input).toBeInTheDocument();
+      expect(input).toHaveValue('입사 안내 문의');
+
+      // 새 제목 입력 후 폼 제출
+      fireEvent.change(input, { target: { value: '2026 복리후생 규정' } });
+      const form = input.closest('form');
+      await act(async () => {
+        fireEvent.submit(form!);
+      });
+
+      expect(aiApi.renameSession).toHaveBeenCalledWith('s-1', '2026 복리후생 규정');
+      expect(screen.getByText('2026 복리후생 규정')).toBeInTheDocument();
+      expect(screen.queryByText('입사 안내 문의')).not.toBeInTheDocument();
+    });
+
+    it('Given 현재 활성화된 세션의 제목을 수정할 때 When 저장이 완료되면 Then 사이드바뿐 아니라 상단 헤더의 제목도 즉시 동기화된다', async () => {
+      vi.mocked(aiApi.getDocuments).mockResolvedValue([]);
+      vi.mocked(aiApi.getSessions).mockResolvedValue([
+        {
+          sessionId: 's-active',
+          title: '구 세션 제목',
+          snippet: '스니펫',
+          isBookmarked: false,
+          updatedAt: '2026-11-01T00:00:00Z',
+        },
+      ]);
+      vi.mocked(aiApi.getSessionDetail).mockResolvedValue({
+        sessionId: 's-active',
+        title: '구 세션 제목',
+        isBookmarked: false,
+        createdAt: '2026-11-01T00:00:00Z',
+        updatedAt: '2026-11-01T00:00:00Z',
+        turns: [
+          { role: 'user', content: '보안 정책', createdAt: '2026-11-01T00:00:00Z' },
+          { role: 'assistant', content: '보안 안내', createdAt: '2026-11-01T00:00:01Z' },
+        ],
+      });
+      vi.mocked(aiApi.renameSession).mockResolvedValue({
+        sessionId: 's-active',
+        title: '보안 가이드라인',
+        snippet: '스니펫',
+        isBookmarked: false,
+        updatedAt: '2026-12-01T00:00:00Z',
+      });
+
+      await act(async () => {
+        render(
+          <AuthContext.Provider value={mockAuthContextValue}>
+            <AiService />
+          </AuthContext.Provider>,
+        );
+      });
+
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: /채팅 열기/i }));
+      });
+
+      // 세션 클릭하여 활성화
+      await act(async () => {
+        fireEvent.click(screen.getByText('구 세션 제목'));
+      });
+
+      const headerTitle = document.querySelector('#chat-modal-title');
+      expect(headerTitle).toHaveTextContent('구 세션 제목');
+
+      // 세션 수정 시작
+      const renameBtn = screen.getByRole('button', { name: /구 세션 제목 제목 수정/i });
+      await act(async () => {
+        fireEvent.click(renameBtn);
+      });
+
+      const input = document.querySelector('.session-rename-input') as HTMLInputElement;
+      fireEvent.change(input, { target: { value: '보안 가이드라인' } });
+
+      const form = input.closest('form');
+      await act(async () => {
+        fireEvent.submit(form!);
+      });
+
+      expect(aiApi.renameSession).toHaveBeenCalledWith('s-active', '보안 가이드라인');
+      expect(document.querySelector('#chat-modal-title')).toHaveTextContent('보안 가이드라인');
+      expect(document.querySelector('.session-item-title')).toHaveTextContent('보안 가이드라인');
+      expect(screen.getAllByText('보안 가이드라인')).toHaveLength(2);
+    });
+
+    it('Given 공백만 남긴 채 저장을 시도할 때 (경계 케이스) When 제출하면 Then API가 호출되지 않고 기존 제목이 유지된다', async () => {
+      vi.mocked(aiApi.getDocuments).mockResolvedValue([]);
+      vi.mocked(aiApi.getSessions).mockResolvedValue([
+        {
+          sessionId: 's-blank',
+          title: '원래 제목',
+          snippet: '스니펫',
+          isBookmarked: false,
+          updatedAt: '2026-11-01T00:00:00Z',
+        },
+      ]);
+
+      await act(async () => {
+        render(
+          <AuthContext.Provider value={mockAuthContextValue}>
+            <AiService />
+          </AuthContext.Provider>,
+        );
+      });
+
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: /채팅 열기/i }));
+      });
+
+      const renameBtn = screen.getByRole('button', { name: /원래 제목 제목 수정/i });
+      await act(async () => {
+        fireEvent.click(renameBtn);
+      });
+
+      const input = document.querySelector('.session-rename-input') as HTMLInputElement;
+      fireEvent.change(input, { target: { value: '   ' } });
+
+      const form = input.closest('form');
+      await act(async () => {
+        fireEvent.submit(form!);
+      });
+
+      expect(aiApi.renameSession).not.toHaveBeenCalled();
+      expect(screen.getByText('원래 제목')).toBeInTheDocument();
+      expect(document.querySelector('.session-rename-input')).not.toBeInTheDocument();
+    });
+
+    it('Given 수정 모드에서 Escape 키를 누르거나 취소 버튼을 클릭할 때 When 실행되면 Then 편집이 취소되고 기존 제목이 유지된다', async () => {
+      vi.mocked(aiApi.getDocuments).mockResolvedValue([]);
+      vi.mocked(aiApi.getSessions).mockResolvedValue([
+        {
+          sessionId: 's-cancel',
+          title: '보존될 제목',
+          snippet: '스니펫',
+          isBookmarked: false,
+          updatedAt: '2026-11-01T00:00:00Z',
+        },
+      ]);
+
+      await act(async () => {
+        render(
+          <AuthContext.Provider value={mockAuthContextValue}>
+            <AiService />
+          </AuthContext.Provider>,
+        );
+      });
+
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: /채팅 열기/i }));
+      });
+
+      const renameBtn = screen.getByRole('button', { name: /보존될 제목 제목 수정/i });
+      await act(async () => {
+        fireEvent.click(renameBtn);
+      });
+
+      const input = document.querySelector('.session-rename-input') as HTMLInputElement;
+      fireEvent.change(input, { target: { value: '취소될 변경 사항' } });
+
+      // 취소 버튼 클릭
+      const cancelBtn = screen.getByRole('button', { name: /제목 수정 취소/i });
+      await act(async () => {
+        fireEvent.click(cancelBtn);
+      });
+
+      expect(aiApi.renameSession).not.toHaveBeenCalled();
+      expect(screen.getByText('보존될 제목')).toBeInTheDocument();
+      expect(document.querySelector('.session-rename-input')).not.toBeInTheDocument();
+
+      // Escape 키 테스트
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: /보존될 제목 제목 수정/i }));
+      });
+      const inputAgain = document.querySelector('.session-rename-input') as HTMLInputElement;
+      fireEvent.change(inputAgain, { target: { value: '또 다른 변경' } });
+      fireEvent.keyDown(inputAgain, { key: 'Escape' });
+
+      expect(screen.getByText('보존될 제목')).toBeInTheDocument();
+      expect(document.querySelector('.session-rename-input')).not.toBeInTheDocument();
+    });
+
+    it('Given 상단 대화 헤더에서 활성 세션의 수정 버튼을 누를 때 When 저장하면 Then 상단 및 사이드바 제목이 모두 갱신된다', async () => {
+      vi.mocked(aiApi.getDocuments).mockResolvedValue([]);
+      vi.mocked(aiApi.getSessions).mockResolvedValue([
+        {
+          sessionId: 's-head',
+          title: '헤더 원본 제목',
+          snippet: '스니펫',
+          isBookmarked: false,
+          updatedAt: '2026-11-01T00:00:00Z',
+        },
+      ]);
+      vi.mocked(aiApi.getSessionDetail).mockResolvedValue({
+        sessionId: 's-head',
+        title: '헤더 원본 제목',
+        isBookmarked: false,
+        createdAt: '2026-11-01T00:00:00Z',
+        updatedAt: '2026-11-01T00:00:00Z',
+        turns: [{ role: 'user', content: '질문', createdAt: '2026-11-01T00:00:00Z' }],
+      });
+      vi.mocked(aiApi.renameSession).mockResolvedValue({
+        sessionId: 's-head',
+        title: '헤더 변경 제목',
+        snippet: '스니펫',
+        isBookmarked: false,
+        updatedAt: '2026-12-01T00:00:00Z',
+      });
+
+      await act(async () => {
+        render(
+          <AuthContext.Provider value={mockAuthContextValue}>
+            <AiService />
+          </AuthContext.Provider>,
+        );
+      });
+
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: /채팅 열기/i }));
+      });
+
+      await act(async () => {
+        fireEvent.click(screen.getByText('헤더 원본 제목'));
+      });
+
+      const headerRenameBtn = document.querySelector('.btn-rename-session-header') as HTMLButtonElement;
+      expect(headerRenameBtn).toBeInTheDocument();
+
+      await act(async () => {
+        fireEvent.click(headerRenameBtn);
+      });
+
+      const headerInput = document.querySelector('.header-rename-input, .session-rename-input') as HTMLInputElement;
+      expect(headerInput).toBeInTheDocument();
+      fireEvent.change(headerInput, { target: { value: '헤더 변경 제목' } });
+
+      const headerForm = headerInput.closest('form');
+      await act(async () => {
+        fireEvent.submit(headerForm!);
+      });
+
+      expect(aiApi.renameSession).toHaveBeenCalledWith('s-head', '헤더 변경 제목');
+      expect(document.querySelector('#chat-modal-title')).toHaveTextContent('헤더 변경 제목');
+      expect(document.querySelector('.session-item-title')).toHaveTextContent('헤더 변경 제목');
+      expect(screen.getAllByText('헤더 변경 제목')).toHaveLength(2);
     });
   });
 });
