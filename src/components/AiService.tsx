@@ -14,6 +14,7 @@ import {
   getSessionDetail,
   deleteSessionById,
   toggleSessionBookmark,
+  renameSession,
   getBookmarks,
   getSessionBookmarks,
   createBookmark,
@@ -208,6 +209,8 @@ export const AiService = () => {
   const [sessionId, setSessionId] = useState<string | null>(null);
   const [currentSessionTitle, setCurrentSessionTitle] = useState<string>('');
   const [isCurrentSessionBookmarked, setIsCurrentSessionBookmarked] = useState<boolean>(false);
+  const [editingSessionId, setEditingSessionId] = useState<string | null>(null);
+  const [editingTitle, setEditingTitle] = useState<string>('');
   const [sessions, setSessions] = useState<SessionOut[]>([]);
   const [loadingSessions, setLoadingSessions] = useState(false);
   const [sessionSearchQuery, setSessionSearchQuery] = useState('');
@@ -341,6 +344,46 @@ export const AiService = () => {
       showBookmarkToast(nextStatus ? '세션이 보관되었습니다.' : '세션 보관이 해제되었습니다.');
     } catch {
       setErrorMsg('세션 보관 상태 변경에 실패했습니다.');
+    }
+  };
+
+  const handleStartRenameSession = (session: { sessionId: string; title: string }, e?: React.MouseEvent) => {
+    if (e) e.stopPropagation();
+    setEditingSessionId(session.sessionId);
+    setEditingTitle(session.title);
+  };
+
+  const handleCancelRenameSession = (e?: React.MouseEvent | React.KeyboardEvent) => {
+    if (e) e.stopPropagation();
+    setEditingSessionId(null);
+    setEditingTitle('');
+  };
+
+  const handleSaveRenameSession = async (sId: string, e?: React.MouseEvent | React.FormEvent) => {
+    if (e) {
+      e.preventDefault();
+      (e as React.SyntheticEvent).stopPropagation();
+    }
+    const trimmedTitle = editingTitle.trim();
+    if (!trimmedTitle) {
+      setEditingSessionId(null);
+      setEditingTitle('');
+      return;
+    }
+    try {
+      const updated = await renameSession(sId, trimmedTitle);
+      const newTitle = updated?.title ?? trimmedTitle;
+      setSessions((prev) =>
+        prev.map((s) => (s.sessionId === sId ? { ...s, title: newTitle } : s)),
+      );
+      if (sessionId === sId) {
+        setCurrentSessionTitle(newTitle);
+      }
+      showBookmarkToast('세션 제목이 변경되었습니다.');
+      setEditingSessionId(null);
+      setEditingTitle('');
+    } catch {
+      setErrorMsg('세션 제목 변경에 실패했습니다.');
     }
   };
 
@@ -535,6 +578,8 @@ export const AiService = () => {
 
   const handleNewChat = () => {
     currentStreamingIdRef.current += 1;
+    setEditingSessionId(null);
+    setEditingTitle('');
     if (activeStreamCancelRef.current) {
       void activeStreamCancelRef.current();
       activeStreamCancelRef.current = null;
@@ -625,6 +670,8 @@ export const AiService = () => {
     isFromBookmark?: boolean,
   ) => {
     currentStreamingIdRef.current += 1;
+    setEditingSessionId(null);
+    setEditingTitle('');
     if (activeStreamCancelRef.current) {
       void activeStreamCancelRef.current();
       activeStreamCancelRef.current = null;
@@ -1731,35 +1778,98 @@ export const AiService = () => {
                           key={s.sessionId}
                           className={`session-item${sessionId === s.sessionId ? ' active' : ''}${isStreaming ? ' disabled' : ''}`}
                           onClick={() => {
-                            if (isStreaming) return;
+                            if (isStreaming || editingSessionId === s.sessionId) return;
                             handleLoadSession(s.sessionId);
                           }}
                         >
-                          <div className="session-item-content">
-                            <span className="session-item-title">{s.title}</span>
-                            {s.snippet && (
-                              <span className="session-item-snippet">{s.snippet}</span>
-                            )}
-                          </div>
-                          <div className="session-item-actions">
-                            <button
-                              className={`btn-bookmark-session${s.isBookmarked ? ' bookmarked' : ''}`}
-                              onClick={(e) => handleToggleSessionBookmark(s.sessionId, Boolean(s.isBookmarked), e)}
-                              aria-label={s.isBookmarked ? `${s.title} 보관 해제` : `${s.title} 보관`}
-                              title={s.isBookmarked ? '보관 해제' : '세션 보관'}
+                          {editingSessionId === s.sessionId ? (
+                            <form
+                              className="session-rename-form"
+                              onSubmit={(e) => {
+                                e.preventDefault();
+                                e.stopPropagation();
+                                handleSaveRenameSession(s.sessionId, e);
+                              }}
+                              onClick={(e) => e.stopPropagation()}
                             >
-                              {s.isBookmarked ? '★' : '☆'}
-                            </button>
-                            <button
-                              className="btn-delete-session"
-                              disabled={isStreaming}
-                              onClick={(e) => handleDeleteSessionClick(s, e)}
-                              aria-label={s.title ? `${s.title} 삭제` : '세션 삭제'}
-                              title="삭제"
-                            >
-                              ✕
-                            </button>
-                          </div>
+                              <input
+                                type="text"
+                                className="session-rename-input"
+                                aria-label="세션 제목 수정"
+                                value={editingTitle}
+                                onChange={(e) => setEditingTitle(e.target.value)}
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Escape') {
+                                    e.stopPropagation();
+                                    handleCancelRenameSession(e);
+                                  }
+                                }}
+                                autoFocus
+                              />
+                              <div className="session-rename-actions">
+                                <button
+                                  type="submit"
+                                  className="btn-confirm-rename"
+                                  aria-label="제목 저장"
+                                  title="저장"
+                                >
+                                  ✓
+                                </button>
+                                <button
+                                  type="button"
+                                  className="btn-cancel-rename"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    handleCancelRenameSession(e);
+                                  }}
+                                  aria-label="제목 수정 취소"
+                                  title="취소"
+                                >
+                                  ✕
+                                </button>
+                              </div>
+                            </form>
+                          ) : (
+                            <>
+                              <div className="session-item-content">
+                                <span className="session-item-title">{s.title}</span>
+                                {s.snippet && (
+                                  <span className="session-item-snippet">{s.snippet}</span>
+                                )}
+                              </div>
+                              <div className="session-item-actions">
+                                <button
+                                  type="button"
+                                  className={`btn-bookmark-session${s.isBookmarked ? ' bookmarked' : ''}`}
+                                  onClick={(e) => handleToggleSessionBookmark(s.sessionId, Boolean(s.isBookmarked), e)}
+                                  aria-label={s.isBookmarked ? `${s.title} 보관 해제` : `${s.title} 보관`}
+                                  title={s.isBookmarked ? '보관 해제' : '세션 보관'}
+                                >
+                                  {s.isBookmarked ? '★' : '☆'}
+                                </button>
+                                <button
+                                  type="button"
+                                  className="btn-rename-session"
+                                  disabled={isStreaming}
+                                  onClick={(e) => handleStartRenameSession(s, e)}
+                                  aria-label={s.title ? `${s.title} 제목 수정` : '세션 제목 수정'}
+                                  title="제목 수정"
+                                >
+                                  ✎
+                                </button>
+                                <button
+                                  type="button"
+                                  className="btn-delete-session"
+                                  disabled={isStreaming}
+                                  onClick={(e) => handleDeleteSessionClick(s, e)}
+                                  aria-label={s.title ? `${s.title} 삭제` : '세션 삭제'}
+                                  title="삭제"
+                                >
+                                  ✕
+                                </button>
+                              </div>
+                            </>
+                          )}
                         </li>
                       ))}
                     </ul>
@@ -1823,21 +1933,84 @@ export const AiService = () => {
               <div className="chat-modal-header">
                 <div className="chat-modal-title-row">
                   <span className="chat-modal-icon" aria-hidden="true">🤖</span>
-                  <h3 id="chat-modal-title">{currentSessionTitle || '문서 기반 AI Q&A'}</h3>
-                  {sessionId && (
-                    <button
-                      type="button"
-                      className={`btn-session-bookmark-header${isCurrentSessionBookmarked ? ' bookmarked' : ''}`}
-                      onClick={(e) => handleToggleSessionBookmark(sessionId, isCurrentSessionBookmarked, e)}
-                      aria-label={
-                        isCurrentSessionBookmarked
-                          ? (currentSessionTitle ? `${currentSessionTitle} 보관 해제` : '세션 보관 해제')
-                          : (currentSessionTitle ? `${currentSessionTitle} 보관` : '세션 보관')
-                      }
-                      title={isCurrentSessionBookmarked ? '보관 해제' : '세션 보관'}
+                  {sessionId && editingSessionId === sessionId ? (
+                    <form
+                      className="header-rename-form session-rename-form"
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        handleSaveRenameSession(sessionId, e);
+                      }}
+                      onClick={(e) => e.stopPropagation()}
                     >
-                      {isCurrentSessionBookmarked ? '★' : '☆'}
-                    </button>
+                      <input
+                        type="text"
+                        className="header-rename-input session-rename-input"
+                        aria-label="헤더 세션 제목 수정"
+                        value={editingTitle}
+                        onChange={(e) => setEditingTitle(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Escape') {
+                            e.stopPropagation();
+                            handleCancelRenameSession(e);
+                          }
+                        }}
+                        autoFocus
+                      />
+                      <div className="session-rename-actions">
+                        <button
+                          type="submit"
+                          className="btn-confirm-rename"
+                          aria-label="제목 저장"
+                          title="저장"
+                        >
+                          ✓
+                        </button>
+                        <button
+                          type="button"
+                          className="btn-cancel-rename"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleCancelRenameSession(e);
+                          }}
+                          aria-label="제목 수정 취소"
+                          title="취소"
+                        >
+                          ✕
+                        </button>
+                      </div>
+                    </form>
+                  ) : (
+                    <>
+                      <h3 id="chat-modal-title">{currentSessionTitle || '문서 기반 AI Q&A'}</h3>
+                      {sessionId && (
+                        <>
+                          <button
+                            type="button"
+                            className="btn-rename-session-header"
+                            disabled={isStreaming}
+                            onClick={(e) => handleStartRenameSession({ sessionId, title: currentSessionTitle }, e)}
+                            aria-label="세션 제목 수정"
+                            title="세션 제목 수정"
+                          >
+                            ✎
+                          </button>
+                          <button
+                            type="button"
+                            className={`btn-session-bookmark-header${isCurrentSessionBookmarked ? ' bookmarked' : ''}`}
+                            onClick={(e) => handleToggleSessionBookmark(sessionId, isCurrentSessionBookmarked, e)}
+                            aria-label={
+                              isCurrentSessionBookmarked
+                                ? (currentSessionTitle ? `${currentSessionTitle} 보관 해제` : '세션 보관 해제')
+                                : (currentSessionTitle ? `${currentSessionTitle} 보관` : '세션 보관')
+                            }
+                            title={isCurrentSessionBookmarked ? '보관 해제' : '세션 보관'}
+                          >
+                            {isCurrentSessionBookmarked ? '★' : '☆'}
+                          </button>
+                        </>
+                      )}
+                    </>
                   )}
                 </div>
                 <button

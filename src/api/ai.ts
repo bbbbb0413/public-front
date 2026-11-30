@@ -349,6 +349,14 @@ export const toggleSessionBookmark = async (
   return response.data;
 };
 
+export const renameSession = async (
+  sessionId: string,
+  title: string,
+): Promise<SessionOut> => {
+  const response = await client.patch(`/ai/rag/sessions/${sessionId}/title`, { title });
+  return response.data;
+};
+
 export const getBookmarks = async (
   page = 1,
   limit = 20,
